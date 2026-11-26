@@ -4,6 +4,7 @@ __pycache__/
 
 # 运行时游标（每人本地状态，别提交）
 state/*.json
+state/**/*.json
 !state/.gitkeep
 
 # 临时/本地文件

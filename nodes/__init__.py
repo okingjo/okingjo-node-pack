@@ -1,0 +1,1 @@
+"""Node packages. Each sub-directory is one node: ``node.py`` + optional ``__init__.py``."""

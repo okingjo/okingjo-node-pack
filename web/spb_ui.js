@@ -1,348 +1,349 @@
 import { app } from "../../scripts/app.js";
 
-const NODE_NAME = "StructuredPromptBatch";
-const CSS_ID = "spb-ui-css";
+const NODE_NAME = "OKP_StructuredPromptBatch";
+const CSS_ID = "okp-spb-css";
+const API = "/okp/spb";
 
 const CSS = `
-.spb-panel { display:flex; flex-direction:column; gap:4px; padding:4px 6px 6px; box-sizing:border-box;
+.okp-panel { display:flex; flex-direction:column; gap:4px; padding:4px 6px 6px; box-sizing:border-box;
   height:100%; overflow:hidden;
   color: var(--input-text, #ddd); font-size:12px; font-family:inherit; }
-.spb-row { display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
-.spb-btn { flex:0 0 auto; background: var(--comfy-input-bg, #222); color: var(--input-text, #ddd);
+.okp-row { display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
+.okp-btn { flex:0 0 auto; background: var(--comfy-input-bg, #222); color: var(--input-text, #ddd);
   border:1px solid var(--border-color, #444); border-radius:4px; padding:2px 7px; cursor:pointer; font-size:11px; }
-.spb-btn:hover { background: var(--comfy-menu-bg, #333); border-color:#888; }
-.spb-sel { flex:1 1 auto; min-width:0; background: var(--comfy-input-bg, #222); color: var(--input-text, #ddd);
+.okp-btn:hover { background: var(--comfy-menu-bg, #333); border-color:#888; }
+.okp-sel { flex:1 1 auto; min-width:0; background: var(--comfy-input-bg, #222); color: var(--input-text, #ddd);
   border:1px solid var(--border-color, #444); border-radius:4px; padding:2px 4px; font-size:11px; }
-.spb-list { flex:1 1 auto; min-height:42px; overflow-y:auto; border:1px solid var(--border-color, #3a3a3a);
+.okp-list { flex:1 1 auto; min-height:42px; overflow-y:auto; border:1px solid var(--border-color, #3a3a3a);
   border-radius:4px; padding:3px; background: rgba(0,0,0,.18); }
-.spb-grp { display:flex; align-items:center; gap:5px; padding:1px 2px; border-radius:3px; cursor:pointer; }
-.spb-grp:hover { background: rgba(255,255,255,.07); }
-.spb-grp input { margin:0; cursor:pointer; }
-.spb-gname { flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.spb-gcount { flex:0 0 auto; opacity:.55; font-variant-numeric: tabular-nums; }
-.spb-empty { opacity:.5; padding:2px; }
-.spb-barwrap { position:relative; height:12px; border-radius:6px; background: rgba(255,255,255,.10); overflow:hidden; }
-.spb-bar { position:absolute; inset:0 auto 0 0; width:0%; border-radius:6px;
+.okp-grp { display:flex; align-items:center; gap:5px; padding:1px 2px; border-radius:3px; cursor:pointer; }
+.okp-grp:hover { background: rgba(255,255,255,.07); }
+.okp-grp input { margin:0; cursor:pointer; }
+.okp-gname { flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.okp-gcount { flex:0 0 auto; opacity:.55; font-variant-numeric: tabular-nums; }
+.okp-empty { opacity:.5; padding:2px; }
+.okp-barwrap { position:relative; height:12px; border-radius:6px; background: rgba(255,255,255,.10); overflow:hidden; }
+.okp-bar { position:absolute; inset:0 auto 0 0; width:0%; border-radius:6px;
   background: linear-gradient(90deg,#3b82f6,#22d3ee); transition: width .25s ease; }
-.spb-bar.spb-done { background: linear-gradient(90deg,#16a34a,#4ade80); }
-.spb-stat { display:flex; justify-content:space-between; gap:6px; opacity:.9; font-variant-numeric: tabular-nums; }
-.spb-err { color:#f87171; }
-.spb-ok { color:#4ade80; }
+.okp-bar.okp-done { background: linear-gradient(90deg,#16a34a,#4ade80); }
+.okp-stat { display:flex; justify-content:space-between; gap:6px; opacity:.9; font-variant-numeric: tabular-nums; }
+.okp-err { color:#f87171; }
+.okp-ok { color:#4ade80; }
 `;
 
 function injectCSS() {
   if (document.getElementById(CSS_ID)) return;
-  const s = document.createElement("style");
-  s.id = CSS_ID;
-  s.textContent = CSS;
-  document.head.appendChild(s);
+  const style = document.createElement("style");
+  style.id = CSS_ID;
+  style.textContent = CSS;
+  document.head.appendChild(style);
 }
 
 function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
 }
 
-function parseSel(spec, count) {
+function parseSelection(spec, count) {
   const out = new Set();
-  const s = (spec || "").trim();
-  if (!s || s.toLowerCase() === "all" || s === "*" || s === "全部") {
+  const text = (spec || "").trim();
+  if (!text || text.toLowerCase() === "all" || text === "*") {
     for (let i = 0; i < count; i++) out.add(i);
     return out;
   }
-  const inc = [];
-  const exc = [];
-  for (const tok of s.split(/[,;，、\s]+/).filter(Boolean)) {
-    const neg = tok[0] === "-" || tok[0] === "!";
-    const n = parseInt(tok.replace(/^[-!]+/, ""), 10);
-    if (!isNaN(n)) (neg ? exc : inc).push(n - 1);
+  const include = [];
+  const exclude = [];
+  for (const token of text.split(/[,;，、\s]+/).filter(Boolean)) {
+    const negative = token[0] === "-" || token[0] === "!";
+    const value = parseInt(token.replace(/^[-!]+/, ""), 10);
+    if (!isNaN(value)) (negative ? exclude : include).push(value - 1);
   }
-  if (inc.length) inc.forEach((i) => out.add(i));
+  if (include.length) include.forEach((i) => out.add(i));
   else for (let i = 0; i < count; i++) out.add(i);
-  exc.forEach((i) => out.delete(i));
+  exclude.forEach((i) => out.delete(i));
   return out;
 }
 
-function selToSpec(set, count) {
-  if (set.size === count) return "all";
+function selectionToSpec(set, count) {
+  if (count > 0 && set.size === count) return "all";
   return [...set].sort((a, b) => a - b).map((i) => i + 1).join(",");
 }
 
-function nodeWidget(node, name) {
+function widget(node, name) {
   return (node.widgets || []).find((w) => w.name === name);
 }
 
-function basename(p) {
-  return (p || "").split(/[\\/]/).pop() || "";
+function basename(path) {
+  return (path || "").split(/[\\/]/).pop() || "";
 }
 
 function setup(node) {
   injectCSS();
 
-  const panel = el("div", "spb-panel");
+  const panel = el("div", "okp-panel");
   panel.addEventListener("pointerdown", (e) => e.stopPropagation());
   panel.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
 
-  // ---- 第一行：文件下拉 + 读取 ----
-  const row1 = el("div", "spb-row");
-  const sel = el("select", "spb-sel");
-  sel.appendChild(el("option", null, "（input 目录文件…）"));
-  const btnRead = el("button", "spb-btn", "读取");
-  row1.append(sel, btnRead);
+  // file dropdown + read
+  const row1 = el("div", "okp-row");
+  const select = el("select", "okp-sel");
+  select.appendChild(el("option", null, "(files in input dir…)"));
+  const btnRead = el("button", "okp-btn", "Read");
+  row1.append(select, btnRead);
 
-  // ---- 组列表 ----
-  const list = el("div", "spb-list");
-  list.appendChild(el("div", "spb-empty", "点『读取』列出组"));
+  // group list
+  const list = el("div", "okp-list");
+  list.appendChild(el("div", "okp-empty", "Click 'Read' to list groups"));
 
-  // ---- 进度 ----
-  const stat = el("div", "spb-stat");
-  const statL = el("span", null, "—");
-  const statR = el("span", null, "");
-  stat.append(statL, statR);
-  const barwrap = el("div", "spb-barwrap");
-  const bar = el("div", "spb-bar");
-  barwrap.appendChild(bar);
+  // progress
+  const stat = el("div", "okp-stat");
+  const statLeft = el("span", null, "-");
+  const statRight = el("span", null, "");
+  stat.append(statLeft, statRight);
+  const barWrap = el("div", "okp-barwrap");
+  const bar = el("div", "okp-bar");
+  barWrap.appendChild(bar);
 
-  // ---- 按钮 ----
-  const row3 = el("div", "spb-row");
-  const btnAll = el("button", "spb-btn", "全选");
-  const btnNone = el("button", "spb-btn", "反选");
-  const btnRefresh = el("button", "spb-btn", "↻ 刷新");
-  const btnBack = el("button", "spb-btn", "↺ 回退");
-  const btnReset = el("button", "spb-btn", "重置");
-  row3.append(btnAll, btnNone, btnRefresh, btnBack, btnReset);
+  // buttons
+  const row3 = el("div", "okp-row");
+  const btnAll = el("button", "okp-btn", "All");
+  const btnInvert = el("button", "okp-btn", "Invert");
+  const btnRefresh = el("button", "okp-btn", "↻ Refresh");
+  const btnBack = el("button", "okp-btn", "↺ Back");
+  const btnReset = el("button", "okp-btn", "Reset");
+  row3.append(btnAll, btnInvert, btnRefresh, btnBack, btnReset);
 
-  panel.append(row1, list, stat, barwrap, row3);
+  panel.append(row1, list, stat, barWrap, row3);
 
-  const widget = node.addDOMWidget("spb_panel", "spb_panel", panel, {
+  const domWidget = node.addDOMWidget("okp_panel", "okp_panel", panel, {
     serialize: false,
     hideOnZoom: false,
     getValue: () => "",
     setValue: () => {},
   });
-  if (widget) widget.computeSize = () => [node.size[0] - 20, 200];
+  if (domWidget) domWidget.computeSize = () => [node.size[0] - 20, 200];
 
-  const fileW = nodeWidget(node, "file_path");
-  const groupsW = nodeWidget(node, "groups");
-  const labelW = nodeWidget(node, "label");
+  const fileWidget = widget(node, "file_path");
+  const groupsWidget = widget(node, "groups");
+  const labelWidget = widget(node, "label");
 
   let groups = [];
-  let lastIndex = 0;
   let lastTotal = 0;
   let done = false;
 
-  function setStatus(textL, textR, cls) {
-    statL.textContent = textL;
-    statR.textContent = textR || "";
-    statL.className = cls || "";
+  function setStatus(left, right, cls) {
+    statLeft.textContent = left;
+    statRight.textContent = right || "";
+    statLeft.className = cls || "";
   }
 
   function renderProgress(index, total) {
-    lastIndex = index;
     lastTotal = total;
     const pct = total > 0 ? Math.min(100, (index / total) * 100) : 0;
     bar.style.width = pct + "%";
-    bar.classList.toggle("spb-done", done || (total > 0 && index >= total));
+    bar.classList.toggle("okp-done", done || (total > 0 && index >= total));
   }
 
-  function currentSel() {
-    return parseSel(groupsW ? groupsW.value : "all", groups.length);
+  function currentSelection() {
+    return parseSelection(groupsWidget ? groupsWidget.value : "all", groups.length);
   }
 
-  function writeSel(set) {
-    if (!groupsW) return;
-    groupsW.value = selToSpec(set, groups.length);
+  function writeSelection(set) {
+    if (!groupsWidget) return;
+    groupsWidget.value = selectionToSpec(set, groups.length);
     if (node.graph) node.graph.setDirtyCanvas(true, false);
+  }
+
+  function updateIdleLabel() {
+    const chosen = currentSelection();
+    const items = groups.reduce((acc, g, i) => acc + (chosen.has(i) ? g.count : 0), 0);
+    if (!done) {
+      setStatus(`idle: ${items} items / ${chosen.size || 0} of ${groups.length} groups`, "");
+    }
   }
 
   function renderGroups() {
     list.innerHTML = "";
     if (!groups.length) {
-      list.appendChild(el("div", "spb-empty", "点『读取』列出组"));
+      list.appendChild(el("div", "okp-empty", "Click 'Read' to list groups"));
       return;
     }
-    const chosen = currentSel();
-    groups.forEach((g, i) => {
-      const row = el("label", "spb-grp");
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = chosen.has(i);
-      cb.onchange = () => {
-        const s = currentSel();
-        cb.checked ? s.add(i) : s.delete(i);
-        writeSel(s);
-        updateLabel();
+    const chosen = currentSelection();
+    groups.forEach((group, i) => {
+      const row = el("label", "okp-grp");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = chosen.has(i);
+      box.onchange = () => {
+        const set = currentSelection();
+        box.checked ? set.add(i) : set.delete(i);
+        writeSelection(set);
+        updateIdleLabel();
       };
-      const name = el("span", "spb-gname", g.name || `组${i + 1}`);
-      name.title = g.name || `组${i + 1}`;
-      row.append(cb, name, el("span", "spb-gcount", `${g.count}`));
+      const name = el("span", "okp-gname", group.name || `Group ${i + 1}`);
+      name.title = group.name || `Group ${i + 1}`;
+      row.append(box, name, el("span", "okp-gcount", `${group.count}`));
       list.appendChild(row);
     });
-    updateLabel();
-  }
-
-  function updateLabel() {
-    const chosen = currentSel();
-    const n = groups.reduce((acc, g, i) => acc + (chosen.has(i) ? g.count : 0), 0);
-    const gl = groups.length;
-    if (!done) setStatus(`待跑 ${n} 张 / 已选 ${chosen.size || 0} 组（共 ${gl} 组）`, "");
+    updateIdleLabel();
   }
 
   async function loadFiles() {
     try {
-      const r = await fetch("/spb/files").then((x) => x.json());
-      if (!r.ok) throw new Error(r.error || "读取目录失败");
-      sel.innerHTML = "";
-      sel.appendChild(el("option", null, "（input 目录文件…）"));
-      (r.files || []).forEach((f) => {
-        const o = el("option", null, f.name);
-        o.value = f.name;
-        sel.appendChild(o);
+      const data = await fetch(`${API}/files`).then((r) => r.json());
+      if (!data.ok) throw new Error(data.error || "cannot list directory");
+      select.innerHTML = "";
+      select.appendChild(el("option", null, "(files in input dir…)"));
+      (data.files || []).forEach((file) => {
+        const option = el("option", null, file.name);
+        option.value = file.name;
+        select.appendChild(option);
       });
-      if (fileW && fileW.value && (r.files || []).some((f) => f.name === basename(fileW.value))) {
-        sel.value = basename(fileW.value);
+      if (fileWidget && fileWidget.value &&
+          (data.files || []).some((f) => f.name === basename(fileWidget.value))) {
+        select.value = basename(fileWidget.value);
       }
-    } catch (e) {
-      console.warn("[SPB] 列文件失败:", e);
+    } catch (err) {
+      console.warn("[OKP] list files failed:", err);
     }
   }
 
   async function readFile() {
-    const path = (fileW ? fileW.value : "").trim();
+    const path = (fileWidget ? fileWidget.value : "").trim();
     if (!path) {
-      setStatus("先填 file_path 或选一个文件", "", "spb-err");
+      setStatus("set file_path first", "", "okp-err");
       return;
     }
-    setStatus("读取中…", "");
+    setStatus("reading…", "");
     try {
-      const r = await fetch(`/spb/read?path=${encodeURIComponent(path)}`).then((x) => x.json());
-      if (!r.ok) throw new Error(r.error || "读取失败");
-      groups = r.groups || [];
+      const data = await fetch(`${API}/read?path=${encodeURIComponent(path)}`).then((r) => r.json());
+      if (!data.ok) throw new Error(data.error || "read failed");
+      groups = data.groups || [];
       done = false;
-      bar.classList.remove("spb-done");
+      bar.classList.remove("okp-done");
       renderGroups();
       renderProgress(0, 0);
-      setStatus(`已读取 ${groups.length} 组 / ${r.total} 条`, "");
+      setStatus(`loaded ${groups.length} groups / ${data.total} items`, "");
       await refreshState();
-    } catch (e) {
+    } catch (err) {
       groups = [];
       renderGroups();
-      setStatus(String(e.message || e), "", "spb-err");
+      setStatus(String(err.message || err), "", "okp-err");
     }
   }
 
+  function slotName() {
+    return (labelWidget && labelWidget.value.trim()) || basename(fileWidget ? fileWidget.value : "");
+  }
+
   async function refreshState() {
-    const label = (labelW && labelW.value.trim()) || basename(fileW ? fileW.value : "");
     try {
-      const r = await fetch(`/spb/state?label=${encodeURIComponent(label)}`).then((x) => x.json());
-      const st = (r && r.state) || {};
-      const total = st.total || lastTotal;
-      const cursor = st.cursor == null ? 0 : st.cursor;
-      done = !!st.done;
-      const shown = st.done ? (total || cursor) : Math.min(cursor, total || cursor);
+      const data = await fetch(`${API}/state?label=${encodeURIComponent(slotName())}`).then((r) => r.json());
+      const state = (data && data.state) || {};
+      const total = state.total || lastTotal;
+      const cursor = state.cursor == null ? 0 : state.cursor;
+      done = !!state.done;
+      const shown = state.done ? (total || cursor) : Math.min(cursor, total || cursor);
       renderProgress(shown, total);
       if (total) {
-        const tail = st.done ? "✓ 已完成" : `下一条 #${Math.min(cursor + 1, total)}`;
-        setStatus(`已跑 ${shown} / ${total}`, tail, st.done ? "spb-ok" : "");
+        setStatus(
+          `${shown} / ${total} done`,
+          state.done ? "✓ finished" : `next #${Math.min(cursor + 1, total)}`,
+          state.done ? "okp-ok" : ""
+        );
       } else {
-        updateLabel();
+        updateIdleLabel();
       }
-    } catch (e) {
-      /* 静默：轮询失败不影响生成 */
+    } catch (err) {
+      /* polling failures must never break generation */
     }
   }
 
   btnRead.onclick = readFile;
-  sel.onchange = () => {
-    if (!sel.value || !fileW) return;
-    fileW.value = sel.value;
+  select.onchange = () => {
+    if (!select.value || !fileWidget) return;
+    fileWidget.value = select.value;
     if (node.graph) node.graph.setDirtyCanvas(true, false);
     readFile();
   };
   btnAll.onclick = () => {
     if (!groups.length) return;
-    writeSel(new Set(groups.map((_, i) => i)));
+    writeSelection(new Set(groups.map((_, i) => i)));
     renderGroups();
   };
-  btnNone.onclick = () => {
+  btnInvert.onclick = () => {
     if (!groups.length) return;
-    const s = currentSel();
-    const inv = new Set();
+    const chosen = currentSelection();
+    const inverted = new Set();
     groups.forEach((_, i) => {
-      if (!s.has(i)) inv.add(i);
+      if (!chosen.has(i)) inverted.add(i);
     });
-    writeSel(inv);
+    writeSelection(inverted);
     renderGroups();
   };
-  btnRefresh.onclick = () => {
-    refreshState();
-  };
+  btnRefresh.onclick = () => refreshState();
   btnBack.onclick = async () => {
-    const label = (labelW && labelW.value.trim()) || basename(fileW ? fileW.value : "");
-    await fetch(`/spb/back?label=${encodeURIComponent(label)}`);
+    await fetch(`${API}/back?label=${encodeURIComponent(slotName())}`);
     await refreshState();
   };
   btnReset.onclick = async () => {
-    const label = (labelW && labelW.value.trim()) || basename(fileW ? fileW.value : "");
-    await fetch(`/spb/reset?label=${encodeURIComponent(label)}`);
+    await fetch(`${API}/reset?label=${encodeURIComponent(slotName())}`);
+    done = false;
+    bar.classList.remove("okp-done");
+    renderProgress(0, lastTotal);
     await refreshState();
   };
 
-  // 后端 send_sync 推送
   try {
-    app.api.addEventListener("spb_progress", (ev) => {
-      const d = ev.detail || {};
-      if (String(d.node) !== String(node.id)) return;
-      if (d.error) {
-        setStatus(String(d.error), "", "spb-err");
+    app.api.addEventListener("okp_spb_progress", (event) => {
+      const detail = event.detail || {};
+      if (String(detail.node) !== String(node.id)) return;
+      if (detail.error) {
+        setStatus(String(detail.error), "", "okp-err");
         return;
       }
-      if (d.total) {
-        done = !!d.done;
-        renderProgress(d.done ? d.total : d.index || 0, d.total);
-        const g = d.group ? `${d.group} ${d.gi || ""}/${d.gt || ""}` : "";
+      if (detail.total) {
+        done = !!detail.done;
+        renderProgress(detail.done ? detail.total : detail.index || 0, detail.total);
+        const group = detail.group ? `${detail.group} ${detail.gi || ""}/${detail.gt || ""}` : "";
         setStatus(
-          d.done ? `已跑 ${d.total} / ${d.total}` : `已跑 ${d.index} / ${d.total}`,
-          d.done ? "✓ 已完成" : g,
-          d.done ? "spb-ok" : ""
+          detail.done ? `${detail.total} / ${detail.total} done` : `${detail.index} / ${detail.total} done`,
+          detail.done ? "✓ finished" : group,
+          detail.done ? "okp-ok" : ""
         );
       }
     });
-  } catch (e) {
-    console.warn("[SPB] 事件监听失败，仅用轮询", e);
+  } catch (err) {
+    console.warn("[OKP] event listener unavailable, falling back to polling", err);
   }
 
-  // 队列运行中勤刷新，空闲时慢刷新
-  let active = false;
+  let busy = false;
   try {
     app.api.addEventListener("execution_start", () => {
-      active = true;
+      busy = true;
     });
-    ["execution_success", "execution_error", "execution_interrupted"].forEach((ev) =>
-      app.api.addEventListener(ev, () => {
-        active = false;
+    ["execution_success", "execution_error", "execution_interrupted"].forEach((name) =>
+      app.api.addEventListener(name, () => {
+        busy = false;
         refreshState();
       })
     );
-  } catch (e) {
+  } catch (err) {
     /* ignore */
   }
 
-  const timer = setInterval(() => {
-    if (node.graph && node.graph._spb_detached) return;
-    refreshState();
-  }, 2500);
-  const fast = setInterval(() => {
-    if (active) refreshState();
+  const slowTimer = setInterval(refreshState, 2500);
+  const fastTimer = setInterval(() => {
+    if (busy) refreshState();
   }, 700);
 
-  const onRemoved = node.onRemoved;
+  const previousRemoved = node.onRemoved;
   node.onRemoved = function () {
-    clearInterval(timer);
-    clearInterval(fast);
-    return onRemoved ? onRemoved.apply(this, arguments) : undefined;
+    clearInterval(slowTimer);
+    clearInterval(fastTimer);
+    return previousRemoved ? previousRemoved.apply(this, arguments) : undefined;
   };
 
   loadFiles();
@@ -351,18 +352,18 @@ function setup(node) {
 }
 
 app.registerExtension({
-  name: "SPB.UI",
+  name: "OKP.StructuredPromptBatch.UI",
   async beforeRegisterNodeDef(nodeType, nodeData) {
     if (nodeData.name !== NODE_NAME) return;
     const onCreated = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
-      const r = onCreated ? onCreated.apply(this, arguments) : undefined;
+      const result = onCreated ? onCreated.apply(this, arguments) : undefined;
       try {
         setup(this);
-      } catch (e) {
-        console.warn("[SPB] UI 初始化失败（节点仍可用，手填 groups）", e);
+      } catch (err) {
+        console.warn("[OKP] panel init failed (node still works, use the groups field)", err);
       }
-      return r;
+      return result;
     };
   },
 });

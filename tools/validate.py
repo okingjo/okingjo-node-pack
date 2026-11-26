@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""校验并预览批量 prompt 文件（不依赖 ComfyUI）。
+"""Validate and preview a batch prompt file (no ComfyUI required).
 
-用法:
-    python3 tools/validate.py FILE [--groups 1,3] [--limit 20] [--json]
+Usage:
+    python3 tools/validate.py FILE [--groups all|1,3|-2|name] [--limit N] [--json]
 
-退出码: 0 = 可解析（可能有 warning）, 1 = 解析失败
+Exit code: 0 = parsed (warnings possible), 1 = parse failure.
 """
 from __future__ import annotations
 
@@ -15,16 +15,16 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from spb_parser import describe, flatten, parse_file, select_groups  # noqa: E402
+from nodes.spb.parser import describe, flatten, parse_file, select_groups  # noqa: E402
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="校验 structured-prompt-batch 的批量 prompt 文件")
-    ap.add_argument("file", help="文件路径（后缀随意，内容按 JSON 解析）")
-    ap.add_argument("--groups", default="all", help="只校验被选中的组：all / 1,3 / -2 / 组名")
-    ap.add_argument("--limit", type=int, default=0, help="每条组只打印前 N 条（0 = 全部）")
-    ap.add_argument("--json", action="store_true", help="输出机器可读的 JSON 摘要")
-    args = ap.parse_args()
+    parser = argparse.ArgumentParser(description="Validate a structured-prompt-batch file")
+    parser.add_argument("file", help="path to the file (any extension, parsed as JSON)")
+    parser.add_argument("--groups", default="all", help="only check these: all | 1,3 | -2 | name")
+    parser.add_argument("--limit", type=int, default=0, help="print at most N items (0 = all)")
+    parser.add_argument("--json", action="store_true", help="machine readable summary")
+    args = parser.parse_args()
 
     try:
         doc = parse_file(args.file)
@@ -32,36 +32,34 @@ def main() -> int:
         if args.json:
             print(json.dumps({"ok": False, "error": str(err)}, ensure_ascii=False))
         else:
-            print(f"✗ 解析失败: {err}")
+            print(f"FAIL: {err}")
         return 1
 
     groups = doc["groups"]
-    sel = select_groups(groups, args.groups)
-    items = flatten(doc, sel)
+    selection = select_groups(groups, args.groups)
+    items = flatten(doc, selection)
 
     warnings: list[str] = []
-    seen_names: dict[str, int] = {}
-    for g in groups:
-        seen_names[g["name"]] = seen_names.get(g["name"], 0) + 1
-    for name, n in seen_names.items():
-        if n > 1:
-            warnings.append(f"组名重复 {n} 次：{name}")
-    for g in groups:
+    name_counts: dict[str, int] = {}
+    for group in groups:
+        name_counts[group["name"]] = name_counts.get(group["name"], 0) + 1
+    for name, count in name_counts.items():
+        if count > 1:
+            warnings.append(f"duplicate group name used {count} times: {name}")
+    for group in groups:
         seen: dict[str, int] = {}
-        for it in g["items"]:
-            if not it["positive"].strip():
-                warnings.append(f"[{g['name']}] 有一张图没有 positive")
-            key = it["positive"] + "\x00" + it["negative"]
+        for item in group["items"]:
+            if not item["positive"].strip():
+                warnings.append(f"[{group['name']}] an item has an empty positive prompt")
+            key = item["positive"] + "\x00" + item["negative"]
             seen[key] = seen.get(key, 0) + 1
-        for key, n in seen.items():
-            if n > 1:
-                warnings.append(f"[{g['name']}] 有 {n} 条完全相同的 prompt（会重复出图）")
-            del key
-    for it in items:
-        w, h = it["width"], it["height"]
-        if (w is None) != (h is None):
+        for count in seen.values():
+            if count > 1:
+                warnings.append(f"[{group['name']}] {count} identical prompts (they will render the same image)")
+    for item in items:
+        if (item["width"] is None) != (item["height"] is None):
             warnings.append(
-                f"[{it['group_name']}] 第 {it['item_index'] + 1} 条只写了 width/height 之一"
+                f"[{item['group_name']}] item {item['item_index'] + 1} has only one of width/height"
             )
 
     if args.json:
@@ -69,59 +67,62 @@ def main() -> int:
             "ok": True,
             "file": doc["path"],
             "groups": describe(doc),
-            "selected": [groups[i]["name"] for i in sel],
+            "selected": [groups[i]["name"] for i in selection],
             "selected_count": len(items),
             "items": [
                 {
                     "index": i + 1,
-                    "group": it["group_name"],
-                    "item": it["item_index"] + 1,
-                    "positive": it["positive"],
-                    "negative": it["negative"],
-                    "steps": it["steps"],
-                    "width": it["width"],
-                    "height": it["height"],
-                    "extra": it["extra"],
+                    "group": item["group_name"],
+                    "item": item["item_index"] + 1,
+                    "positive": item["positive"],
+                    "negative": item["negative"],
+                    "steps": item["steps"],
+                    "width": item["width"],
+                    "height": item["height"],
+                    "extra": item["extra"],
                 }
-                for i, it in enumerate(items)
+                for i, item in enumerate(items)
             ],
             "warnings": warnings,
         }, ensure_ascii=False, indent=1))
         return 0
 
-    print(f"文件: {doc['path']}")
-    print(f"组: {len(groups)}  总条数: {sum(len(g['items']) for g in groups)}")
-    for i, g in enumerate(groups):
-        mark = "✓" if i in sel else " "
-        print(f"  [{mark}] {i + 1}. {g['name']}  ({len(g['items'])} 张)")
-    print(f"本次选中: {len(items)} 张  ({', '.join(groups[i]['name'] for i in sel) or '无'})")
+    print(f"file: {doc['path']}")
+    print(f"groups: {len(groups)}   items: {sum(len(g['items']) for g in groups)}")
+    for i, group in enumerate(groups):
+        mark = "x" if i in selection else " "
+        print(f"  [{mark}] {i + 1}. {group['name']}  ({len(group['items'])} items)")
+    print(f"selected: {len(items)} items  ({', '.join(groups[i]['name'] for i in selection) or 'none'})")
 
-    print("\n条目:")
+    print("\nitems:")
     shown = 0
-    for i, it in enumerate(items):
+    for i, item in enumerate(items):
         if args.limit and shown >= args.limit:
-            print(f"  … 其余 {len(items) - shown} 条省略")
+            print(f"  ... {len(items) - shown} more")
             break
         shown += 1
-        bits = [f"#{i + 1}", f"[{it['group_name']} {it['item_index'] + 1}/{len(groups[it['group_index']]['items'])}]"]
-        if it["steps"] is not None:
-            bits.append(f"steps={it['steps']}")
-        if it["width"] and it["height"]:
-            bits.append(f"{it['width']}x{it['height']}")
-        if it["extra"]:
-            bits.append("extra=" + ",".join(it["extra"]))
-        pos = it["positive"].replace("\n", " ⏎ ")
-        print(f"  {' '.join(bits)}  {pos[:96]}{'…' if len(pos) > 96 else ''}")
-        if it["negative"]:
-            neg = it["negative"].replace("\n", " ⏎ ")
-            print(f"       neg: {neg[:80]}{'…' if len(neg) > 80 else ''}")
+        bits = [
+            f"#{i + 1}",
+            f"[{item['group_name']} {item['item_index'] + 1}/{len(groups[item['group_index']]['items'])}]",
+        ]
+        if item["steps"] is not None:
+            bits.append(f"steps={item['steps']}")
+        if item["width"] and item["height"]:
+            bits.append(f"{item['width']}x{item['height']}")
+        if item["extra"]:
+            bits.append("extra=" + ",".join(item["extra"]))
+        positive = item["positive"].replace("\n", " / ")
+        print(f"  {' '.join(bits)}  {positive[:96]}{'...' if len(positive) > 96 else ''}")
+        if item["negative"]:
+            negative = item["negative"].replace("\n", " / ")
+            print(f"       neg: {negative[:80]}{'...' if len(negative) > 80 else ''}")
 
     if warnings:
-        print("\n警告:")
-        for w in warnings:
-            print(f"  ! {w}")
-    else:
-        print("\n✓ 没有发现问题")
+        print("\nwarnings:")
+        for warning in warnings:
+            print(f"  ! {warning}")
+        return 0
+    print("\nOK, no problems found")
     return 0
 
 

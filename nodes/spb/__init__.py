@@ -1,0 +1,1 @@
+"""Structured Prompt Batch — the first node of this pack. See ``node.py``."""
