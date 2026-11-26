@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.tmp
+
+# 运行时游标（每人本地状态，别提交）
+state/*.json
+!state/.gitkeep
+
+# 临时/本地文件
+.README.prev.md
+.DS_Store
+Thumbs.db

@@ -1,0 +1,19 @@
+{
+  // 容错样本：注释 + 尾逗号 + 未转义的 \(
+  "defaults": { "negative": "lowres, blurry" },
+  "groups": [
+    {
+      "name": "样本组一",
+      "items": [
+        "1girl, solo, sample one, robin \(honkai: star rail\)",
+        { "positive": "1girl, solo, sample two", "steps": 26, "size": "832x1216" },
+      ],
+    },
+    {
+      "name": "样本组二",
+      "items": [
+        { "positive": "1girl, solo, sample three", "negative": "lowres, bad hands" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "defaults": {
+    "positive_prefix": "highres, absurdres, masterpiece, best quality",
+    "negative": "lowres, worst quality, low quality, jpeg artifacts, bad hands, extra digits"
+  },
+  "groups": [
+    {
+      "name": "白裙舞台",
+      "items": [
+        "1girl, solo, robin \\(honkai: star rail\\), harmony dress, head wings, full body, looking at viewer, standing, singing, stage, stage lights, depth of field, indoors",
+        "1girl, solo, robin \\(honkai: star rail\\), harmony dress, head wings, cowboy shot, looking at viewer, singing, open mouth, stage, stage lights, depth of field, indoors",
+        "1girl, solo, robin \\(honkai: star rail\\), harmony dress, head wings, upper body, looking at viewer, warm smile, stage, stage lights, depth of field, indoors"
+      ]
+    },
+    {
+      "name": "夏日海滩",
+      "defaults": { "negative": "lowres, worst quality, bad hands, extra digits, watermark" },
+      "items": [
+        {
+          "positive": "1girl, solo, robin \\(honkai: star rail\\), summeretto bikini, head wings, full body, looking at viewer, standing on the beach, waves, sunset, depth of field, outdoors",
+          "size": "832x1216"
+        },
+        "1girl, solo, robin \\(honkai: star rail\\), summeretto bikini, head wings, cowboy shot, running in the waves, laughing, sunset, depth of field, outdoors"
+      ]
+    },
+    {
+      "name": "校服日常",
+      "defaults": { "steps": 28 },
+      "items": [
+        {
+          "positive": "1girl, solo, robin \\(honkai: star rail\\), serafuku, head wings, full body, sitting, school desk, window, sunbeam, depth of field, indoors",
+          "note": "侧面光"
+        },
+        "1girl, solo, robin \\(honkai: star rail\\), serafuku, head wings, cowboy shot, hand on own chin, looking at viewer, light smile, classroom, indoors"
+      ]
+    }
+  ]
+}
