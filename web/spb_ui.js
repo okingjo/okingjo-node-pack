@@ -128,10 +128,16 @@ function setup(node) {
   const fileWidget = widget(node, "file_path");
   const groupsWidget = widget(node, "groups");
   const labelWidget = widget(node, "label");
+  const snapshotWidget = widget(node, "snapshot");
+  if (snapshotWidget) {
+    // hidden bookkeeping widget: binds a queued run to the content hash the panel read
+    snapshotWidget.computeSize = () => [0, -4];
+  }
 
   let groups = [];
   let lastTotal = 0;
   let done = false;
+  let staleFile = false;
 
   function setStatus(left, right, cls) {
     statLeft.textContent = left;
@@ -156,11 +162,24 @@ function setup(node) {
     if (node.graph) node.graph.setDirtyCanvas(true, false);
   }
 
+  function selectedNames() {
+    const set = currentSelection();
+    const names = [];
+    groups.forEach((group, i) => {
+      if (set.has(i)) names.push(group.name);
+    });
+    return names.sort();
+  }
+
   function updateIdleLabel() {
     const chosen = currentSelection();
     const items = groups.reduce((acc, g, i) => acc + (chosen.has(i) ? g.count : 0), 0);
     if (!done) {
-      setStatus(`idle: ${items} items / ${chosen.size || 0} of ${groups.length} groups`, "");
+      setStatus(
+        `idle: ${items} items / ${chosen.size} of ${groups.length} groups`,
+        staleFile ? "file changed - press Read" : "",
+        staleFile ? "okp-err" : ""
+      );
     }
   }
 
@@ -180,6 +199,9 @@ function setup(node) {
         const set = currentSelection();
         box.checked ? set.add(i) : set.delete(i);
         writeSelection(set);
+        done = false;
+        bar.classList.remove("okp-done");
+        renderProgress(0, 0);
         updateIdleLabel();
       };
       const name = el("span", "okp-gname", group.name || `Group ${i + 1}`);
@@ -220,9 +242,23 @@ function setup(node) {
     try {
       const data = await fetch(`${API}/read?path=${encodeURIComponent(path)}`).then((r) => r.json());
       if (!data.ok) throw new Error(data.error || "read failed");
+
+      // keep the selection by group NAME: indices shift when the file is edited
+      const previous = groups.length ? new Set(selectedNames()) : null;
+
       groups = data.groups || [];
       done = false;
+      staleFile = false;
+      if (snapshotWidget) snapshotWidget.value = data.hash || "";
       bar.classList.remove("okp-done");
+
+      if (previous) {
+        const kept = new Set();
+        groups.forEach((group, i) => {
+          if (previous.has(group.name)) kept.add(i);
+        });
+        writeSelection(kept.size ? kept : new Set(groups.map((_, i) => i)));
+      }
       renderGroups();
       renderProgress(0, 0);
       setStatus(`loaded ${groups.length} groups / ${data.total} items`, "");
@@ -238,10 +274,29 @@ function setup(node) {
     return (labelWidget && labelWidget.value.trim()) || basename(fileWidget ? fileWidget.value : "");
   }
 
+  function stateMatches(state) {
+    if (!state || !state.sel || !groups.length) return false;
+    if (state.path && fileWidget && basename(state.path) !== basename(fileWidget.value)) return false;
+    if (snapshotWidget && snapshotWidget.value && state.sig && state.sig !== snapshotWidget.value) {
+      return false;
+    }
+    const mine = selectedNames();
+    const theirs = [...state.sel].sort();
+    return mine.length === theirs.length && mine.every((name, i) => name === theirs[i]);
+  }
+
   async function refreshState() {
     try {
       const data = await fetch(`${API}/state?label=${encodeURIComponent(slotName())}`).then((r) => r.json());
       const state = (data && data.state) || {};
+      // a saved cursor only means something for the file + selection currently loaded
+      if (!stateMatches(state)) {
+        done = false;
+        bar.classList.remove("okp-done");
+        renderProgress(0, 0);
+        updateIdleLabel();
+        return;
+      }
       const total = state.total || lastTotal;
       const cursor = state.cursor == null ? 0 : state.cursor;
       done = !!state.done;
@@ -250,7 +305,7 @@ function setup(node) {
       if (total) {
         setStatus(
           `${shown} / ${total} done`,
-          state.done ? "✓ finished" : `next #${Math.min(cursor + 1, total)}`,
+          state.done ? "✓ finished (Reset to run again)" : `next #${Math.min(cursor + 1, total)}`,
           state.done ? "okp-ok" : ""
         );
       } else {
@@ -258,6 +313,21 @@ function setup(node) {
       }
     } catch (err) {
       /* polling failures must never break generation */
+    }
+  }
+
+  async function checkFileHash() {
+    if (!snapshotWidget || !groups.length || !fileWidget) return;
+    const path = (fileWidget.value || "").trim();
+    if (!path) return;
+    try {
+      const data = await fetch(`${API}/hash?path=${encodeURIComponent(path)}`).then((r) => r.json());
+      const changed = !!data.hash && data.hash !== snapshotWidget.value;
+      if (changed !== staleFile) {
+        staleFile = changed;
+      }
+    } catch (err) {
+      /* ignore */
     }
   }
 
@@ -271,6 +341,8 @@ function setup(node) {
   btnAll.onclick = () => {
     if (!groups.length) return;
     writeSelection(new Set(groups.map((_, i) => i)));
+    done = false;
+    bar.classList.remove("okp-done");
     renderGroups();
   };
   btnInvert.onclick = () => {
@@ -281,6 +353,8 @@ function setup(node) {
       if (!chosen.has(i)) inverted.add(i);
     });
     writeSelection(inverted);
+    done = false;
+    bar.classList.remove("okp-done");
     renderGroups();
   };
   btnRefresh.onclick = () => refreshState();
@@ -334,7 +408,10 @@ function setup(node) {
     /* ignore */
   }
 
-  const slowTimer = setInterval(refreshState, 2500);
+  const slowTimer = setInterval(() => {
+    refreshState();
+    checkFileHash();
+  }, 2500);
   const fastTimer = setInterval(() => {
     if (busy) refreshState();
   }, 700);

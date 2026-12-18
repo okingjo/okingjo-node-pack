@@ -267,14 +267,20 @@ def resolve_path(path: str, input_dir: str | None = None) -> str:
     return ""
 
 
+def parse_bytes(blob: bytes) -> dict:
+    """Parse raw file bytes (no path information attached)."""
+    return normalize(loads_relaxed(blob))
+
+
 def parse_file(path: str, input_dir: str | None = None) -> dict:
     resolved = resolve_path(path, input_dir)
     if not resolved:
         raise FileNotFoundError(f"file not found: {path}")
-    with open(resolved, "r", encoding="utf-8-sig", newline="") as fh:
-        raw = fh.read()
-    doc = normalize(loads_relaxed(raw))
+    with open(resolved, "rb") as fh:
+        blob = fh.read()
+    doc = parse_bytes(blob)
     doc["path"] = resolved
+    doc["hash"] = hashlib.sha1(blob).hexdigest()[:12]
     doc["stat"] = os.stat(resolved)
     return doc
 

@@ -13,8 +13,9 @@ import os
 import random
 import re
 import time
+from collections import OrderedDict
 
-from .parser import describe, flatten, parse_file, select_groups
+from .parser import describe, flatten, parse_bytes, resolve_path, select_groups
 
 try:  # available inside ComfyUI; absent when running the tests standalone
     import folder_paths
@@ -33,12 +34,47 @@ PACK_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 STATE_DIR = os.path.join(PACK_DIR, "state", "spb")
 os.makedirs(STATE_DIR, exist_ok=True)
 
-_CACHE: dict[str, tuple[tuple, dict]] = {}
+_DOCS: "OrderedDict[str, dict]" = OrderedDict()
+_MAX_DOCS = 64
 
 
-# --------------------------------------------------------------------------- #
-# helpers
-# --------------------------------------------------------------------------- #
+def _cache_doc(doc: dict) -> dict:
+    key = doc["hash"]
+    _DOCS[key] = doc
+    _DOCS.move_to_end(key)
+    while len(_DOCS) > _MAX_DOCS:
+        _DOCS.popitem(last=False)
+    return doc
+
+
+def _read_bytes(path: str) -> tuple[str, bytes]:
+    resolved = resolve_path(path, _input_dir())
+    if not resolved:
+        raise FileNotFoundError(f"file not found: {path}")
+    with open(resolved, "rb") as fh:
+        return resolved, fh.read()
+
+
+def _current_doc(path: str) -> dict:
+    """Always read the file (small) and cache the parsed result by content hash."""
+    resolved, blob = _read_bytes(path)
+    digest = hashlib.sha1(blob).hexdigest()[:12]
+    doc = _DOCS.get(digest)
+    if doc is None:
+        doc = parse_bytes(blob)
+        doc["path"] = resolved
+        doc["hash"] = digest
+        _cache_doc(doc)
+    doc["path"] = resolved
+    return doc
+
+
+def _file_hash(path: str) -> str:
+    try:
+        _, blob = _read_bytes(path)
+        return hashlib.sha1(blob).hexdigest()[:12]
+    except Exception:
+        return ""
 def _input_dir() -> str | None:
     try:
         return folder_paths.get_input_directory() if folder_paths else None
@@ -70,33 +106,6 @@ def _save_state(slot: str, data: dict) -> None:
     except Exception:
         import traceback
         print(f"[OKP] cannot write state file {path}\n{traceback.format_exc()}", flush=True)
-
-
-def _file_sig(path: str) -> str:
-    try:
-        h = hashlib.sha1()
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
-        return h.hexdigest()[:12]
-    except Exception:
-        return ""
-
-
-def _get_doc(path: str) -> dict:
-    """Parse cache keyed by (mtime, size) so repeated runs do not re-read the file."""
-    try:
-        st = os.stat(path)
-        key = (st.st_mtime_ns, st.st_size)
-    except OSError:
-        key = None
-    cached = _CACHE.get(path)
-    if cached and key and cached[0] == key:
-        return cached[1]
-    doc = parse_file(path, _input_dir())
-    if key:
-        _CACHE[path] = (key, doc)
-    return doc
 
 
 def _notify(node_id, **payload) -> None:
@@ -201,6 +210,12 @@ class OKP_StructuredPromptBatch:
                 }),
                 "on_end": (["stop", "loop", "stay on last"], {"default": "stop"}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFF, "step": 1}),
+                "snapshot": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": "Content hash written by the panel. Binds a queued run to the file content it was "
+                               "read from, so editing the file or loading another one mid-queue cannot mix batches.",
+                }),
             },
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
@@ -212,17 +227,29 @@ class OKP_StructuredPromptBatch:
 
     # ------------------------------------------------------------------ #
     def load(self, file_path, groups, label="", start_from="continue", start_index=1,
-             order="sequential", on_end="stop", seed=0, unique_id=None):
+             order="sequential", on_end="stop", seed=0, snapshot="", unique_id=None):
         if not (file_path or "").strip():
             _notify(unique_id, error="file_path is empty")
             return _empty({"error": "file_path is empty"})
 
         try:
-            doc = _get_doc(file_path.strip())
+            doc = _current_doc(file_path.strip())
         except Exception as err:
             message = str(err)
             _notify(unique_id, error=message)
             return _empty({"error": message})
+
+        # A queued prompt carries the hash of the content it was read from. If the file has changed
+        # since then, keep the old content (that is what the user queued) when it is still cached.
+        warning = ""
+        wanted = (snapshot or "").strip()
+        if wanted and wanted != doc["hash"]:
+            cached = _DOCS.get(wanted)
+            if cached is not None:
+                doc = cached
+                warning = "used the content this prompt was queued with (the file has changed since)"
+            else:
+                warning = "the queued content is no longer available; used the current file"
 
         selection = select_groups(doc["groups"], groups)
         if not selection:
@@ -236,7 +263,11 @@ class OKP_StructuredPromptBatch:
         slot = (label or "").strip() or os.path.basename(doc["path"])
 
         prev = _load_state(slot)
-        same_target = prev.get("path") == doc["path"] and prev.get("sel") == selected_names
+        same_target = (
+            prev.get("path") == doc["path"]
+            and prev.get("sel") == selected_names
+            and prev.get("sig") == doc["hash"]
+        )
         cursor = _locate(items, prev) if same_target else 0
 
         # "beginning" / "custom" seek once per (mode, index) change, then keep advancing;
@@ -256,11 +287,13 @@ class OKP_StructuredPromptBatch:
                     "path": doc["path"], "sel": selected_names, "total": total,
                     "cursor": total, "last_anchor": prev.get("last_anchor"),
                     "last_pos": prev.get("last_pos"), "last_group": prev.get("last_group"),
-                    "seek_key": seek_key, "sig": _file_sig(doc["path"]),
+                    "seek_key": seek_key, "sig": doc["hash"],
                     "updated": time.time(), "done": True,
                 })
-                meta = {"done": True, "total": total, "slot": slot,
+                meta = {"done": True, "total": total, "slot": slot, "hash": doc["hash"],
                         "file": doc["path"], "groups": describe(doc)}
+                if warning:
+                    meta["warning"] = warning
                 _notify(unique_id, done=True, index=total, total=total,
                         group="", gi=0, gt=len(selection))
                 return _empty(meta)
@@ -284,14 +317,17 @@ class OKP_StructuredPromptBatch:
             "index": cursor + 1,
             "total": total,
             "start_from": start_from,
+            "hash": doc["hash"],
             "groups": describe(doc),
             "extra": item["extra"],
         }
+        if warning:
+            meta["warning"] = warning
         _save_state(slot, {
             "path": doc["path"], "sel": selected_names, "total": total,
             "cursor": nxt, "last_anchor": item["anchor"],
             "last_pos": item["item_index"], "last_group": item["group_name"],
-            "seek_key": seek_key, "sig": _file_sig(doc["path"]), "updated": time.time(),
+            "seek_key": seek_key, "sig": doc["hash"], "updated": time.time(),
             "done": nxt >= total and on_end != "loop",
         })
         _notify(unique_id, index=cursor + 1, total=total, group=item["group_name"],
@@ -329,15 +365,21 @@ if PromptServer is not None and getattr(PromptServer, "instance", None) is not N
     async def okp_spb_read(request):
         path = request.query.get("path", "")
         try:
-            doc = _get_doc(path.strip())
+            doc = _current_doc(path.strip())
         except Exception as err:
             return _json({"ok": False, "error": str(err)}, 400)
         return _json({
             "ok": True,
             "path": doc["path"],
+            "hash": doc["hash"],
             "groups": describe(doc),
             "total": sum(len(g["items"]) for g in doc["groups"]),
         })
+
+    @routes.get("/okp/spb/hash")
+    async def okp_spb_hash(request):
+        path = request.query.get("path", "")
+        return _json({"ok": bool(_file_hash(path.strip())), "hash": _file_hash(path.strip())})
 
     @routes.get("/okp/spb/state")
     async def okp_spb_state(request):

@@ -88,6 +88,7 @@ elif phase == "b":
     sys.exit(0 if ok else 1)
 
 elif phase == "edit":
+    # new content = new batch: restarts at item 1 (content hash is part of the state key)
     path = os.path.join(INPUT_DIR, "spb_edit.txt")
     base = {"groups": [{"name": "editing", "items": ["item A", "item B", "item C", "item D"]}]}
     with open(path, "w", encoding="utf-8") as handle:
@@ -102,8 +103,41 @@ elif phase == "edit":
     third = queue(inputs("ed", file_path="spb_edit.txt"))
     print("  after edit :", third["positive"], "index", third["meta"].get("index"),
           "total", third["meta"].get("total"))
-    ok = third["positive"] == "item C"
-    print("PHASE EDIT", "OK (re-anchored to item C)" if ok else f"FAIL (got {third['positive']})")
+    ok = third["positive"] == "item NEW" and third["meta"].get("index") == 1
+    print("PHASE EDIT", "OK (new content restarts at item 1)" if ok else f"FAIL (got {third['positive']})")
+    sys.exit(0 if ok else 1)
+
+elif phase == "snap":
+    # a queued prompt keeps the content it was read from; a re-read/new batch starts over
+    path = os.path.join(INPUT_DIR, "spb_snap.txt")
+    base = {"groups": [{"name": "g", "items": ["item A", "item B", "item C", "item D"]}]}
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(base, handle, ensure_ascii=False)
+    first_hash = get("/okp/spb/read?path=spb_snap.txt")["hash"]
+    clean("sn")
+    r1 = queue(inputs("sn", file_path="spb_snap.txt", start_from="beginning", snapshot=first_hash))
+    r2 = queue(inputs("sn", file_path="spb_snap.txt", snapshot=first_hash))
+    print("  snapshot v1:", r1["positive"], "|", r2["positive"])
+
+    base["groups"][0]["items"].insert(0, "item NEW")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(base, handle, ensure_ascii=False)
+    second_hash = get("/okp/spb/read?path=spb_snap.txt")["hash"]
+    print("  hash changed:", first_hash, "->", second_hash)
+
+    old = queue(inputs("sn", file_path="spb_snap.txt", snapshot=first_hash))
+    print("  old snapshot (queued before the edit) ->", old["positive"], "warning:", old["meta"].get("warning"))
+    new = queue(inputs("sn", file_path="spb_snap.txt", snapshot=second_hash))
+    print("  new snapshot (fresh batch) ->", new["positive"], "index", new["meta"].get("index"))
+
+    ok = (
+        r1["positive"] == "item A"
+        and r2["positive"] == "item B"
+        and old["positive"] == "item C"
+        and new["positive"] == "item NEW"
+        and new["meta"].get("index") == 1
+    )
+    print("PHASE SNAP", "OK (old prompt kept old content, new batch restarted)" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 else:
     raise SystemExit("usage: a | b | edit")

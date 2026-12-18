@@ -128,6 +128,7 @@ delimiter — use `'…'` or no quotes at all.
 | `order` | `sequential` / `shuffle inside groups` / `shuffle all` (reproducible with `seed`) |
 | `on_end` | `stop` / `loop` / `stay on last` |
 | `seed` | shuffle seed |
+| `snapshot` | **written by the panel, hidden** — content hash of the file the run was queued from. Keeps queued runs on their own file version |
 
 | Output | Type | Notes |
 |---|---|---|
@@ -155,14 +156,26 @@ seeks again.
 `3 / 4 done · group 1/2` live (server push + 2.5 s polling fallback), and it turns green when the
 selected items are exhausted.
 
-## Resume / state
+- The ticked selection is remembered **by group name**, so editing the file (groups added/removed/
+  reordered) and pressing `Read` keeps your groups ticked at their new positions.
+- The counter only shows progress that belongs to the currently loaded file and selection; after a
+  re-read it immediately shows `idle: N items / k of m groups` instead of a leftover total.
+- If the file on disk changed without pressing `Read`, the panel shows `file changed - press Read`.
+- The file dropdown lists `.json/.txt/.yaml` files in the ComfyUI `input` directory.
 
-State lives in `state/spb/<slot>.json`: file path, selected groups, cursor and a **content anchor**
-(sha1 of `positive + negative`).
+## Resume / state / queue safety
+
+State lives in `state/spb/<slot>.json`: file path, selected groups, cursor, the **content hash**
+(`sig`) and a content anchor (sha1 of `positive + negative`).
 
 - restart ComfyUI / the container → continues at the next item
-- file edited (items inserted, removed or moved) → the anchor finds the position again
+- **file content changes → it counts as a new batch and starts at item 1** (the hash is part of the
+  state key), so an edited file never resumes in the middle of old results
 - different file or different group selection → starts at item 1
+- **queued runs stay bound to the content they were read from**: the panel writes the file hash into
+  a hidden `snapshot` widget, and the node keeps the parsed docs in a small content-addressed cache.
+  Editing the file (or loading another one) while a batch is still queued cannot mix batches — the
+  older prompts keep using their own snapshot. `meta.warning` says when that happened.
 
 ## HTTP routes
 
@@ -170,6 +183,7 @@ State lives in `state/spb/<slot>.json`: file path, selected groups, cursor and a
 |---|---|
 | `GET /okp/spb/read?path=` | parse a file, return groups + item count |
 | `GET /okp/spb/state?label=` | read one slot |
+| `GET /okp/spb/hash?path=` | content hash of the file on disk (panel change detection) |
 | `GET /okp/spb/reset?label=` / `GET /okp/spb/back?label=` | clear / step back one item |
 | `GET /okp/spb/files` | list json/txt files in the `input` directory |
 | `GET /okp/spb/debug` | state directory + files (troubleshooting) |
@@ -186,15 +200,18 @@ python3 tests/test_server.py
 # resume across a restart (a -> restart -> b)
 python3 tests/test_restart.py a && docker restart comfyui-cu130 && python3 tests/test_restart.py b
 
-# re-anchoring after the file was edited
+# queued prompts keep their own content version after the file is edited
+python3 tests/test_restart.py snap
+
+# editing the file starts a new batch at item 1
 python3 tests/test_restart.py edit
 
 # check any file without ComfyUI
 python3 tools/validate.py tests/fixtures/sample_relaxed.txt
 ```
 
-Verified on ComfyUI 0.44.0: 20 parser checks, 23 end-to-end checks, restart resume and content
-re-anchoring all pass.
+Verified on ComfyUI 0.44.0: 20 parser checks, 23 end-to-end checks, restart resume, snapshot
+isolation after an edit, and "new content restarts at item 1" all pass.
 
 ## Limits
 
