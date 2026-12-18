@@ -61,7 +61,7 @@ def _current_doc(path: str) -> dict:
     digest = hashlib.sha1(blob).hexdigest()[:12]
     doc = _DOCS.get(digest)
     if doc is None:
-        doc = parse_bytes(blob)
+        doc = parse_bytes(blob, resolved)
         doc["path"] = resolved
         doc["hash"] = digest
         _cache_doc(doc)

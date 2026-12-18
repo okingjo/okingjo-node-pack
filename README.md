@@ -4,7 +4,7 @@ A small, growing collection of ComfyUI custom nodes. Plain Python, no extra depe
 
 | Node | Category | What it does |
 |---|---|---|
-| `Structured Prompt Batch` (`OKP_StructuredPromptBatch`) | `OKP/prompt` | Reads a structured JSON prompt file and outputs **one prompt per queued run** — groups, per-item steps/size, live progress, resumable cursor. |
+| `Structured Prompt Batch` (`OKP_StructuredPromptBatch`) | `OKP/prompt` | Reads a prompt batch file (JSON with groups/params, or plain text one prompt per line) and outputs **one prompt per queued run** — group selection, live progress, resumable cursor. |
 
 ![Structured Prompt Batch](docs/screenshot.png)
 
@@ -26,9 +26,39 @@ restart. All node text is English; prompt content can be any language.
 
 ## File format
 
-**One format only: JSON. The file extension does not matter** (`.json` / `.txt` / `.yaml` are all
-parsed the same way). Parsing is deliberately relaxed: comments, trailing commas, unescaped `\(`
-and a missing outer brace are accepted.
+**Two shapes are accepted, picked automatically by the first non-blank character of the file:**
+
+| First character | Shape |
+|---|---|
+| `{` or `[` | JSON (groups / items / params) — the full format described below |
+| anything else | **plain text: one prompt per line, blank lines are skipped** (one group, named after the file) |
+
+The extension does not matter (`.json` / `.txt` / `.yaml` are all parsed the same way).
+
+## Plain-text batch files
+
+The classic style — exactly one prompt per line:
+
+```text
+1girl, solo, robin \(honkai: star rail\), harmony dress, full body, stage lights
+1girl, solo, robin \(honkai: star rail\), harmony dress, cowboy shot, smiling
+
+1girl, solo, robin \(honkai: star rail\), summeretto bikini, beach, sunset
+```
+
+- Every non-blank line is one image; **blank lines are skipped** (also leading/trailing whitespace
+  around a line is trimmed, nothing else is touched).
+- Everything lands in a single group whose name is the file stem (`Phoenix_Reffaella_Prompts_SFW.txt`
+  → group `Phoenix_Reffaella_Prompts_SFW`), so `group_name` / `index` / `total` still work.
+- No per-item params: `steps` / `width` / `height` output `-1`, `negative` is empty.
+  Put the shared negative / size / steps into your graph as usual.
+- `#` and `//` lines are **not** treated as comments in plain-text mode — they would be prompts.
+- Same resume / progress / snapshot behaviour as JSON files.
+
+## JSON files
+
+Parsing is deliberately relaxed: comments, trailing commas, unescaped `\(` and a missing outer brace
+are accepted.
 
 ### Minimal
 
@@ -210,8 +240,8 @@ python3 tests/test_restart.py edit
 python3 tools/validate.py tests/fixtures/sample_relaxed.txt
 ```
 
-Verified on ComfyUI 0.44.0: 20 parser checks, 23 end-to-end checks, restart resume, snapshot
-isolation after an edit, and "new content restarts at item 1" all pass.
+Verified on ComfyUI 0.44.0: 29 parser checks, 26 end-to-end checks (including plain-text files),
+restart resume, snapshot isolation after an edit, and "new content restarts at item 1" all pass.
 
 ## Limits
 

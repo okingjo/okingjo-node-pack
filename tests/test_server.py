@@ -195,6 +195,23 @@ check("state cursor=2", state.get("cursor") == 2 and state.get("path", "").endsw
 after_reset = get(f"/okp/spb/reset?label=ci_state")["state"]
 check("reset -> 0", after_reset.get("cursor") == 0, after_reset)
 
+print("== 11. plain text batch file (one prompt per line, blank lines skipped) ==")
+reset_state()
+doc = get(f"/okp/spb/read?path={urllib.parse.quote('spb_lines.txt')}")
+check("one group named after the file",
+      len(doc["groups"]) == 1 and doc["groups"][0]["count"] == 3, doc)
+lines_out = []
+for i in range(3):
+    result = queue(inputs(label="ci_lines", file_path="spb_lines.txt",
+                          start_from="beginning" if i == 0 else "continue"))
+    lines_out.append(result["positive"])
+check("three lines in order", lines_out == [
+    "1girl, solo, plain text line one",
+    r"1girl, solo, plain text line two, with \(parentheses\)",
+    "1girl, solo, plain text line three",
+], lines_out)
+check("blank line skipped, no params", str(result["steps"]) == "-1", result["steps"])
+
 print()
 if fails:
     print(f"FAILED {len(fails)}/{checks}: {fails}")

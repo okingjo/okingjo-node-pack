@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from nodes.spb.parser import (  # noqa: E402
-    describe, flatten, loads_relaxed, normalize, select_groups,
+    describe, flatten, loads_relaxed, normalize, normalize_lines, parse_file, select_groups,
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,8 +80,12 @@ check("describe", describe(doc) == [
 sample = os.path.join(HERE, "fixtures", "sample_relaxed.txt")
 with open(sample, "rb") as handle:
     blob = handle.read()
-check("fixture-crlf", b"\r\n" in blob)
+crlf_blob = blob.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
 doc = normalize(loads_relaxed(blob))
+doc_crlf = normalize(loads_relaxed(crlf_blob))
+check("crlf-same-result",
+      doc["groups"][1]["items"][0]["positive"] == doc_crlf["groups"][1]["items"][0]["positive"],
+      (doc["groups"][1]["items"][0]["positive"], doc_crlf["groups"][1]["items"][0]["positive"]))
 check("fixture-parse", len(doc["groups"]) == 2 and len(doc["groups"][0]["items"]) == 2)
 
 # 8) broken input raises with a location
@@ -97,5 +101,28 @@ doc = normalize(loads_relaxed('{"groups": [{"name": "g", "items": ["same", "same
 items = doc["groups"][0]["items"]
 check("anchor-content", items[0]["anchor"] == items[1]["anchor"] != items[2]["anchor"],
       [i["anchor"] for i in items])
+
+# 10) plain text batch file: one prompt per line, blank lines skipped
+lines_path = os.path.join(HERE, "fixtures", "sample_lines.txt")
+with open(lines_path, "rb") as handle:
+    lines_blob = handle.read()
+lines_crlf = lines_blob.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+check("lines-crlf-same", len(normalize_lines(lines_crlf, "sample_lines.txt")["groups"][0]["items"])
+      == len(normalize_lines(lines_blob, "sample_lines.txt")["groups"][0]["items"]))
+doc = parse_file(lines_path)
+check("lines-one-group", len(doc["groups"]) == 1, describe(doc))
+check("lines-group-name-is-file-stem", doc["groups"][0]["name"] == "sample_lines",
+      doc["groups"][0]["name"])
+line_items = doc["groups"][0]["items"]
+check("lines-count-skips-blank", len(line_items) == 5, len(line_items))
+check("lines-content-verbatim",
+      line_items[1]["positive"] == r"1girl, solo, robin \(honkai: star rail\), harmony dress, cowboy shot, smiling",
+      line_items[1]["positive"])
+check("lines-strip-edges", line_items[2]["positive"] ==
+      r"1girl, solo, robin \(honkai: star rail\), harmony dress, upper body",
+      repr(line_items[2]["positive"]))
+check("lines-no-params", line_items[0]["steps"] is None and line_items[0]["width"] is None)
+check("lines-select-all", select_groups(doc["groups"], "all") == [0])
+check("json-still-wins", normalize(loads_relaxed('["a"]'))["groups"][0]["items"][0]["positive"] == "a")
 
 print(f"ALL PARSER TESTS OK ({checks} checks)")

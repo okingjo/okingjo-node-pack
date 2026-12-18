@@ -267,9 +267,32 @@ def resolve_path(path: str, input_dir: str | None = None) -> str:
     return ""
 
 
-def parse_bytes(blob: bytes) -> dict:
-    """Parse raw file bytes (no path information attached)."""
-    return normalize(loads_relaxed(blob))
+def _looks_like_json(blob: bytes) -> bool:
+    text = blob.decode("utf-8-sig", errors="replace").lstrip("\ufeff \t\r\n")
+    return text.startswith(("{", "["))
+
+
+def parse_bytes(blob: bytes, name: str = "") -> dict:
+    """Parse raw file bytes.
+
+    Two accepted shapes, picked by the first non-blank character:
+    - ``{`` / ``[``  -> relaxed JSON (groups + items)
+    - anything else  -> plain text, one prompt per line, blank lines skipped
+    """
+    if _looks_like_json(blob):
+        return normalize(loads_relaxed(blob))
+    return normalize_lines(blob, name)
+
+
+def normalize_lines(blob: bytes, name: str = "") -> dict:
+    """Plain-text batch file -> one group holding every non-blank line."""
+    text = blob.decode("utf-8-sig", errors="replace")
+    prompts = [line.strip() for line in text.splitlines() if line.strip()]
+    if not prompts:
+        raise ValueError("no prompt lines found (empty file?)")
+    stem = os.path.splitext(os.path.basename(name))[0] if name else ""
+    group_name = (stem or "lines")[:60]
+    return normalize({"groups": [{"name": group_name, "items": prompts}]})
 
 
 def parse_file(path: str, input_dir: str | None = None) -> dict:
@@ -278,7 +301,7 @@ def parse_file(path: str, input_dir: str | None = None) -> dict:
         raise FileNotFoundError(f"file not found: {path}")
     with open(resolved, "rb") as fh:
         blob = fh.read()
-    doc = parse_bytes(blob)
+    doc = parse_bytes(blob, resolved)
     doc["path"] = resolved
     doc["hash"] = hashlib.sha1(blob).hexdigest()[:12]
     doc["stat"] = os.stat(resolved)

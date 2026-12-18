@@ -130,7 +130,10 @@ function setup(node) {
   const labelWidget = widget(node, "label");
   const snapshotWidget = widget(node, "snapshot");
   if (snapshotWidget) {
-    // hidden bookkeeping widget: binds a queued run to the content hash the panel read
+    // hidden bookkeeping widget: binds a queued run to the content hash the panel read.
+    // modern frontend reads these flags, older LiteGraph reads computeSize
+    snapshotWidget.hidden = true;
+    snapshotWidget.type = "hidden";
     snapshotWidget.computeSize = () => [0, -4];
   }
 

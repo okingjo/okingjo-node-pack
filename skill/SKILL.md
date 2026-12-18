@@ -10,6 +10,11 @@ license: MIT
 节点：`OKP_StructuredPromptBatch`（分类 `OKP/prompt`，仓库 https://github.com/okingjo/okingjo-node-pack ）。
 一个文件 = 一批任务；节点每次排队执行取一条，按组抽选、断点续跑。
 
+**两种文件都支持，按首字符自动判断：**
+- 首字符是 `{` 或 `[` → **JSON**（组 / 条目 / 参数，见下文）
+- 其它 → **纯文本逐行**：一行一条 prompt，空行跳过，全部归到一组（组名 = 文件名去后缀）
+  这种没有 negative/steps/分辨率，输出 `-1` / 空串；用户说「用我之前那种 txt」时就用它。
+
 ## When to Use / 何时使用
 
 - 用户给出角色 / 服装 / 场景 / 构图清单，要「批量出图」的文件
